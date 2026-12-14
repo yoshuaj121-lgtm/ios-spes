@@ -268,12 +268,19 @@ if __name__ == '__main__':
     ap.add_argument('--dump', action='store_true')
     ap.add_argument('--qemu', action='store_true')
     ap.add_argument('--highmem', action='store_true')
+    ap.add_argument('--ram-limit', type=lambda v: int(v, 0), metavar='BYTES',
+                    help='cap kernel-visible RAM, e.g. 0x100000000 for 4 GiB (spes only)')
     args = ap.parse_args()
     try:
         memory = None
         if args.memory_dtb:
             from spes_memory import select_memory
             memory = select_memory(open(args.memory_dtb, 'rb').read())
+            if args.ram_limit is not None:
+                from spes_memory import limit_memory
+                memory = limit_memory(memory, args.ram_limit)
+        elif args.ram_limit is not None:
+            ap.error('--ram-limit requires --memory-dtb')
         root = build(qemu=args.qemu, highmem=args.highmem, device=args.device, memory=memory)
     except ValueError as e:
         ap.error(str(e))

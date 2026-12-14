@@ -106,3 +106,17 @@ def select_memory(blob):
     if not candidates:
         raise ValueError('no verified >=512 MiB RAM range above 4 GiB; supply the live FDT')
     return max(candidates, key=lambda item: item[1])
+
+
+def limit_memory(memory, cap):
+    """Clamp a selected (base, size) range to at most `cap` bytes.
+
+    Refuses to grow the range and refuses a cap larger than what was found,
+    so the kernel never claims RAM the bootloader did not map.
+    """
+    base, size = memory
+    if cap <= 0 or cap & 0x1ffffff:
+        raise ValueError('RAM limit must be a positive multiple of 32 MiB')
+    if cap > size:
+        raise ValueError('RAM limit exceeds the selected RAM range')
+    return base, cap

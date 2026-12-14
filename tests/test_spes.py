@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import adt
 import mkadt
-from spes_memory import select_memory
+from spes_memory import select_memory, limit_memory
 
 
 def fdt(banks, reservations=(), dynamic=False):
@@ -65,3 +65,15 @@ class SpesTests(unittest.TestCase):
         self.assertIn(b'xiaomi,topaz\0', root.prop('compatible'))
 
 if __name__ == '__main__': unittest.main()
+
+
+class RamLimitTest(unittest.TestCase):
+    def test_caps_to_four_gib(self):
+        self.assertEqual(limit_memory((0x100000000, 0x180000000), 0x100000000), (0x100000000, 0x100000000))
+
+    def test_rejects_cap_above_selection(self):
+        with self.assertRaises(ValueError): limit_memory((0x100000000, 0xc0000000), 0x100000000)
+
+    def test_rejects_unaligned_or_zero_cap(self):
+        with self.assertRaises(ValueError): limit_memory((0x100000000, 0x180000000), 0x100000001)
+        with self.assertRaises(ValueError): limit_memory((0x100000000, 0x180000000), 0)
