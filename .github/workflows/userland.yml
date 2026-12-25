@@ -1,0 +1,95 @@
+name: userland
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [spes-userland, spes-userland2, spes-userland3, spes-userland4]
+    paths:
+      - ".github/workflows/userland.yml"
+      - "tools/build-spes-mesa-macos.sh"
+      - "tools/build-spes-eagl-macos.sh"
+      - "tools/build-spes-audio-hal.sh"
+      - "tools/eagl-attach-gpu.patch"
+      - "xnu/graphics/spes_gl_preflight.c"
+
+concurrency:
+  group: userland-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HACKIOS_REPO: https://github.com/oosexgang/hackios-xnu-userland
+  HACKIOS_SHA: 906425b75e02b4f99eb5d7bb1ef7c9583472d772
+  MESA_URL: https://archive.mesa3d.org/mesa-25.0.7.tar.xz
+  MESA_SHA: 592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sw_vers
+          ls -d /Applications/Xcode*.app
+          XC=$(ls -d /Applications/Xcode_*.app | sort -V | head -1)
+          echo "DEVELOPER_DIR=$XC/Contents/Developer" >> "$GITHUB_ENV"
+          sudo xcode-select -s "$XC"
+
+      - name: Fetch HackiOS userland
+        run: |
+          git init -q hackios-userland
+          git -C hackios-userland remote add origin "$HACKIOS_REPO"
+          git -C hackios-userland fetch -q --depth 1 origin "$HACKIOS_SHA"
+          git -C hackios-userland checkout -q FETCH_HEAD
+          test "$(git -C hackios-userland rev-parse HEAD)" = "$HACKIOS_SHA"
+          ls hackios-userland/userland/src hackios-userland/tools/mesa
+
+      - name: Deps and Mesa source
+        run: |
+          brew install bison flex
+          mkdir -p research/mesa-build
+          curl -fL --retry 5 --retry-delay 5 -o research/mesa-build/mesa-25.0.7.tar.xz "$MESA_URL"
+          printf '%s  research/mesa-build/mesa-25.0.7.tar.xz\n' "$MESA_SHA" | shasum -a 256 -c -
+          python3 -m venv research/mesa-build/venv
+          research/mesa-build/venv/bin/pip install -q --upgrade pip
+          research/mesa-build/venv/bin/pip install -q mako pyyaml packaging meson==1.7.0 ninja
+          research/mesa-build/venv/bin/meson --version
+          research/mesa-build/venv/bin/ninja --version
+
+      - name: Build Mesa OSMesa and EAGL bridge
+        run: |
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "iPhoneOS SDK: $SDK"
+          bash tools/build-spes-mesa-macos.sh "$PWD/hackios-userland" "$SDK"
+          bash tools/build-spes-eagl-macos.sh "$PWD/hackios-userland" "$SDK"
+
+      - name: Build RedwoodAudio HAL
+        if: always()
+        run: |
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          bash tools/build-spes-audio-hal.sh "$PWD/hackios-userland" "$SDK" "$PWD/research/audio-hal"
+
+      - name: Upload graphics userland
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: userland-graphics
+          if-no-files-found: warn
+          path: |
+            research/mesa-build/out/libOSMesa.8.dylib
+            research/mesa-build/out/libredwood-gl.dylib
+            research/mesa-build/out/SHA256SUMS
+            research/mesa-build/out/gl.xml
+            research/mesa-build/out/exported-gl.txt
+
+      - name: Upload audio HAL
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: userland-audio
+          if-no-files-found: warn
+          path: |
+            research/audio-hal/RedwoodAudio.driver/RedwoodAudio
+            research/audio-hal/RedwoodAudio.driver/Info.plist
