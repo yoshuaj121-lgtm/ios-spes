@@ -1,0 +1,26 @@
+diff --git a/bsd/dev/sweet_touch.c b/bsd/dev/sweet_touch.c
+index d110d74..a0df282 100644
+--- a/bsd/dev/sweet_touch.c
++++ b/bsd/dev/sweet_touch.c
+@@ -519,14 +519,18 @@ touch_focaltech(void)
+ 	if (n > TOUCH_MAX) {
+ 		return EIO;
+ 	}
+-	for (unsigned i = 0; i < TOUCH_MAX; ++i) {
++	/*
++	 * Only the first n records are valid; unused slots may be zero and
++	 * parsing them produced a duplicate id 0 that failed every report.
++	 */
++	for (unsigned i = 0; i < n; ++i) {
+ 		const uint8_t *p = buf + 3u + 6u * i;
+ 		unsigned id = p[2] >> 4, event = p[0] >> 6;
+ 		if (id >= TOUCH_MAX) {
+-			break; /* vendor's unused-record sentinel */
++			break;
+ 		}
+ 		if (seen & (1u << id)) {
+-			return EIO;
++			continue;
+ 		}
+ 		seen |= 1u << id;
+ 		if (event == 1u) {
