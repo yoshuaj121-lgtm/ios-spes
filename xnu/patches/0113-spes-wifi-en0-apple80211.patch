@@ -666,8 +666,13 @@ keychain items (wifid passwords); per-phone MAC from boot-arg wlan_mac.
 +	struct apple80211_assoc *asked;
 +	struct redwood_sta_join *what;
 +	int error;
++	static unsigned said_join;
 +
 +	if (request->req_len < offsetof(struct apple80211_assoc, rest)) {
++		if (said_join < 200) {
++			said_join++;
++			printf("apple80211: join refused: a request of %u bytes\n", request->req_len);
++		}
 +		return EINVAL;
 +	}
 +	asked = kalloc_data(sizeof(*asked), Z_WAITOK | Z_ZERO);
@@ -681,6 +686,10 @@ keychain items (wifid passwords); per-phone MAC from boot-arg wlan_mac.
 +	    asked->ssid_length, asked->bssid[0] | asked->bssid[1] | asked->bssid[2] | asked->bssid[3] | asked->bssid[4] |
 +	    asked->bssid[5] ? "a given" : "any", asked->auth_lower, asked->auth_upper, asked->key_length, asked->key_cipher);
 +	if (asked->ssid_length == 0 || asked->ssid_length > sizeof(what->ssid)) {
++		if (said_join < 200) {
++			said_join++;
++			printf("apple80211: join refused: a name of %u bytes\n", asked->ssid_length);
++		}
 +		error = EINVAL;
 +		goto out;
 +	}
@@ -697,6 +706,10 @@ keychain items (wifid passwords); per-phone MAC from boot-arg wlan_mac.
 +		what->security = REDWOOD_STA_WPA2_PSK;
 +		memcpy(what->pmk, asked->key, sizeof(what->pmk));
 +	} else {
++		if (said_join < 200) {
++			said_join++;
++			printf("apple80211: join refused: a key of %u bytes of kind %u\n", asked->key_length, asked->key_cipher);
++		}
 +		error = EINVAL;
 +		goto out;
 +	}
@@ -704,6 +717,11 @@ keychain items (wifid passwords); per-phone MAC from boot-arg wlan_mac.
 +	join_result = 0;
 +	lck_mtx_unlock(&apple80211_lock);
 +	error = redwood_sta_ask_join(what);
++	if (said_join < 200) {
++		said_join++;
++		printf("apple80211: join %s by the station: %d, security %d, key of %u bytes\n",
++		    error == 0 ? "taken" : "refused", error, what->security, what->passphrase_length);
++	}
 +out:
 +	if (asked != NULL) {
 +		memset_s(asked, sizeof(*asked), 0, sizeof(*asked));
@@ -862,10 +880,11 @@ keychain items (wifid passwords); per-phone MAC from boot-arg wlan_mac.
 +errno_t
 +redwood_apple80211_ioctl(u_long command, void *data)
 +{
-+	static unsigned said;
++	static unsigned said, joins;
 +	struct apple80211req *request = data;
 +	char who[32] = "?", what[200] = "";
 +	bool is_set = command == SIOCSA80211;
++	bool always;
 +	int error;
 +
 +	if (command != SIOCSA80211 && command != SIOCGA80211) {
@@ -874,9 +893,14 @@ keychain items (wifid passwords); per-phone MAC from boot-arg wlan_mac.
 +	proc_selfname(who, sizeof(who));
 +	error = is_set ? set(request, what, sizeof(what)) : get(request);
 +	note(request, is_set, error);
-+	/* (a request that is repeated for ever is said a few hundred times) */
-+	if (said < 800) {
-+		said++;
++	/* (a request that is repeated for ever is said a few hundred times; a join, a leave or a set 422 always) */
++	always = is_set && (request->req_type == 20 || request->req_type == 22 || request->req_type == 422);
++	if (said < 1600 || (always && joins < 400)) {
++		if (said < 1600) {
++			said++;
++		} else {
++			joins++;
++		}
 +		printf("apple80211: %s %s %d (%s), value %d, %u bytes%s: %s", who, is_set ? "sets" : "gets", request->req_type,
 +		    type_name(request->req_type), request->req_val, request->req_len, what, error == 0 ? "answered\n" : error ==
 +		    EOPNOTSUPP ? "REFUSED\n" : "");
@@ -1553,6 +1577,7 @@ keychain items (wifid passwords); per-phone MAC from boot-arg wlan_mac.
 +	lck_mtx_lock(&sta_lock);
 +	if (sta_ops == NULL || !sta_on) {
 +		lck_mtx_unlock(&sta_lock);
++		printf("apple80211: join not taken: the station is %s\n", sta_ops == NULL ? "absent" : "off");
 +		return sta_ops == NULL ? ENXIO : ENETDOWN;
 +	}
 +	if (standing.ssid_length != 0) {
@@ -1738,6 +1763,8 @@ keychain items (wifid passwords); per-phone MAC from boot-arg wlan_mac.
 +	for (int i = 0; i < 6; i++) {
 +		any |= what->bssid[i] != 0;
 +	}
++	printf("SPES WIFI: join asked: security %d, name %u bytes, key %u bytes\n", what->security, what->ssid_length,
++	    what->passphrase_length);
 +	if (what->security == REDWOOD_STA_WPA2_PSK && what->passphrase_length == 0) {
 +		error = spes_wlan_join_pmk(what->ssid, what->ssid_length, any ? what->bssid : NULL, what->pmk);
 +	} else error = spes_wlan_join(what->ssid, what->ssid_length, any ? what->bssid : NULL,
